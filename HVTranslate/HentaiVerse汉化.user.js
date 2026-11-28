@@ -3681,6 +3681,7 @@ var words = {
         });
         translated = !translated;
         changer.innerHTML = translated?'英':'中';
+        if (translated) scanHvutPanels();
     }
     //初始化原文切换按钮
     function initRestoreButton() {
@@ -3896,6 +3897,80 @@ var words = {
             initRestoreButton();
         }
         //console.timeEnd('hvtranslate');
+    }
+
+    // HV Utils 先解析原生名称并绑定控件，再插入这些面板；只翻译成品面板的显示节点。
+    const hvutQuery = new URLSearchParams(window.location.search);
+    const hvutCompose = hvutQuery.get('s') === 'Bazaar' && hvutQuery.get('ss') === 'mm' && hvutQuery.get('filter') === 'new';
+    // HV Utils 共用入口面板：竞技场、浴血擂台、高塔、压榨界、道具界。
+    const hvutBattleEntry = hvutQuery.get('s') === 'Battle' && ['ar', 'rb', 'tw', 'gr', 'iw'].includes(hvutQuery.get('ss')) && !document.getElementById('textlog');
+    const hvutEquipmentNames = ['equipsName', 'equipsSuffix'];
+    const hvutPanelRules = new Map([
+        ['#hvut-bt-div', [
+            ['.hvut-bt-items > li, .hvut-bt-repair > li', ['items']],
+            ['.hvut-bt-equip > li[data-eid] > a', hvutEquipmentNames],
+            ['.hvut-bt-equip > li[data-eid] > span:nth-child(3)', ['hvutPanelLabels']],
+        ]],
+        ['#mmail_outer fieldset.hvut-mm-field', [
+            ['.hvut-mm-right #item.hvut-mm-attach .itemlist tr[class*="hvut-item-"] > td:first-child', ['items', 'artifact']],
+            ['.hvut-mm-right #mm_equip.hvut-mm-attach .equiplist .eqp', hvutEquipmentNames],
+            ['.hvut-mm-right .itemlist-credits tr > td:first-child, .hvut-mm-left label, .hvut-mm-left span', ['hvutPanelLabels']],
+        ]],
+        ['.hvut-lt-div', [['a', hvutEquipmentNames]]],
+    ]);
+    words.hvutPanelLabels = {
+        '/^Unusable until repaired$/': '修理后才能使用',
+        '/^Credits$/': '信用点',
+        '收件人将少支付左侧数量的Credits': '收件人将少支付左侧数量的信用点',
+    };
+    const hvutPanelRoots = [...hvutPanelRules.keys()].join(', ');
+
+    function translateHvutPanel(panel) {
+        for (const [selector, rules] of hvutPanelRules) {
+            if (!panel.matches(selector)) continue;
+            for (const [target, groups] of rules) {
+                const dict = groups.flatMap(buildDict);
+                for (const node of panel.querySelectorAll(target)) translateText(node, dict, false);
+            }
+        }
+        for (const button of panel.querySelectorAll('.hvut-mm-tabs input[type="button"]')) {
+            if (button.value !== '添加Credit和Hath') continue;
+            translatedList.set(button, { ...translatedList.get(button), value: button.value });
+            button.value = '添加信用点和 Hath';
+        }
+    }
+
+    function scanHvutPanels() {
+        if (!translated || !(hvutCompose || hvutBattleEntry)) return;
+        for (const panel of document.querySelectorAll(hvutPanelRoots)) translateHvutPanel(panel);
+    }
+
+    if (hvutCompose || hvutBattleEntry) {
+        const hvutPanelObserver = new MutationObserver(records => {
+            if (!translated) return;
+            const affected = new Set();
+            for (const record of records) {
+                const panel = record.target.closest(hvutPanelRoots);
+                if (panel) {
+                    affected.add(panel);
+                } else {
+                    for (const node of record.addedNodes) {
+                        if (node.nodeType !== Node.ELEMENT_NODE) continue;
+                        if (node.matches(hvutPanelRoots)) affected.add(node);
+                        for (const nested of node.querySelectorAll(hvutPanelRoots)) affected.add(nested);
+                    }
+                }
+            }
+            for (const panel of affected) translateHvutPanel(panel);
+            if (affected.size) {
+                for (const node of translatedList.keys()) {
+                    if (!node.isConnected) translatedList.delete(node);
+                }
+            }
+        });
+        // 翻译改写 Text.data，监听子节点替换即可接住 HV Utils 重建而不会递归触发。
+        hvutPanelObserver.observe(document.body, {childList: true, subtree: true});
+        scanHvutPanels();
     }
 
     //其它脚本派发DOMContentLoaded事件可触发start调用整页重新翻译，但不保证兼容性
